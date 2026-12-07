@@ -4,11 +4,13 @@ const description = document.querySelector('#viewer-description');
 const loadButton = document.querySelector('#load-model');
 const progress = document.querySelector('#model-progress');
 const actions = document.querySelector('#viewer-actions');
+const toolbar = document.querySelector('.viewer-toolbar');
+const editionPicker = document.querySelector('.viewer-edition');
 const status = document.querySelector('#viewer-status');
 const cameraActions = document.querySelector('#camera-actions');
 const baseActions = document.querySelector('#base-controls');
 const pedestalButton = document.querySelector('#toggle-pedestal');
-const controlsHint = document.querySelector('#viewer-controls-hint');
+const idleDescription = description.textContent;
 const editionButtons = [...document.querySelectorAll('[data-edition]')];
 const cameraButtons = [...cameraActions.querySelectorAll('button')];
 
@@ -41,11 +43,6 @@ function sizeLabel(bytes) {
   return Number.isFinite(bytes) && bytes > 0 ? `${(bytes / 1_000_000).toFixed(2)} MB` : '';
 }
 
-function describeEdition() {
-  const item = editions[edition];
-  description.textContent = `已选${item.label}${item.size ? `（${item.size}）` : ''}。加载后即可旋转与放大。`;
-}
-
 const metadata = fetch(new URL('models.json', assetBase))
   .then((response) => response.ok ? response.json() : null)
   .then((models) => {
@@ -59,7 +56,6 @@ const metadata = fetch(new URL('models.json', assetBase))
       size.textContent = item.size;
       if (item.size) size.parentElement.setAttribute('aria-label', `${item.label}，${item.size}`);
     }
-    if (stage.dataset.state === 'idle') describeEdition();
   })
   .catch(() => {});
 
@@ -82,11 +78,15 @@ function setState(state) {
   const loading = state === 'loading';
   const ready = state === 'ready';
   const busy = loading || pedestalLoading;
+  const focusedEdition = editionPicker.contains(document.activeElement);
+  if (ready && editionPicker.parentElement !== actions) actions.append(editionPicker);
+  if (!ready && editionPicker.parentElement !== guide) loadButton.before(editionPicker);
   guide.hidden = ready;
+  toolbar.hidden = !ready;
+  if (focusedEdition && loading) loadButton.focus({ preventScroll: true });
   progress.hidden = !loading;
   cameraActions.hidden = !ready;
   baseActions.hidden = !ready;
-  controlsHint.textContent = ready ? '拖动或用方向键旋转 · 滚轮、捏合或用 ＋ / − 缩放' : '在此选择要加载的模型版本。';
   for (const button of cameraButtons) button.disabled = !ready || busy;
   for (const button of editionButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.edition === edition));
@@ -265,10 +265,10 @@ loadButton.addEventListener('click', () => loadEdition(edition));
 for (const button of editionButtons) {
   button.addEventListener('click', () => {
     const id = button.dataset.edition;
-    if (stage.dataset.state === 'idle') {
+    if (stage.dataset.state === 'idle' || stage.dataset.state === 'error') {
       edition = id;
       setState('idle');
-      describeEdition();
+      description.textContent = idleDescription;
     } else {
       loadEdition(id);
     }
@@ -290,5 +290,56 @@ document.querySelector('#reset-view').addEventListener('click', () => {
 
 loadButton.hidden = false;
 actions.hidden = false;
+editionPicker.hidden = false;
 setState('idle');
-describeEdition();
+
+const lightbox = document.querySelector('.lightbox');
+const plates = [...document.querySelectorAll('.plate-link')];
+const plateImage = lightbox.querySelector('.plate-image');
+const plateTitle = lightbox.querySelector('#plate-title');
+let currentPlate = 0;
+
+function showPlate(index) {
+  currentPlate = (index + plates.length) % plates.length;
+  const link = plates[currentPlate];
+  plateImage.src = link.href;
+  plateImage.alt = link.querySelector('img').alt;
+  plateTitle.textContent = link.closest('figure').querySelector('h3').textContent;
+}
+
+if (typeof lightbox.showModal === 'function') {
+  plates.forEach((link, index) => {
+    link.setAttribute('aria-haspopup', 'dialog');
+    link.addEventListener('click', (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      showPlate(index);
+      lightbox.showModal();
+    });
+  });
+  lightbox.querySelector('.close-plate').addEventListener('click', () => lightbox.close());
+  lightbox.querySelector('.prev-plate').addEventListener('click', () => showPlate(currentPlate - 1));
+  lightbox.querySelector('.next-plate').addEventListener('click', () => showPlate(currentPlate + 1));
+  lightbox.addEventListener('click', (event) => {
+    if (event.target === lightbox) lightbox.close();
+  });
+  lightbox.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowLeft') showPlate(currentPlate - 1);
+    if (event.key === 'ArrowRight') showPlate(currentPlate + 1);
+  });
+
+  let swipeStart;
+  plateImage.addEventListener('touchstart', (event) => {
+    swipeStart = event.touches.length === 1 ? event.touches[0] : null;
+  }, { passive: true });
+  plateImage.addEventListener('touchend', (event) => {
+    if (!swipeStart || event.touches.length) return;
+    const end = event.changedTouches[0];
+    const dx = end.clientX - swipeStart.clientX;
+    const dy = end.clientY - swipeStart.clientY;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      showPlate(currentPlate + (dx < 0 ? 1 : -1));
+    }
+    swipeStart = null;
+  }, { passive: true });
+}
